@@ -12,7 +12,7 @@ Two, and the split between them is the design:
 mode; *real* ones go to ``DoclingExtract`` (a Java UDF bound to a CONNECTION;
 Python UDFs cannot reach the network, see ``docs/05-confluent-cloud/LIMITS.md``). It takes what
 that takes — the two connection names, which it ignores, a source and an
-``ExtractionTarget`` — and returns what Docling returns, so the two extraction
+``ExtractionSpec`` — and returns what Docling returns, so the two extraction
 statements differ in the function they call and nothing else.
 ``invoice`` serves both: merging pages and deciding ok-or-review is the
 pipeline's logic, not Docling's.

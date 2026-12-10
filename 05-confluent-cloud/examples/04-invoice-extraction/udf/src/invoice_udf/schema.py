@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Just enough JSON Schema to validate an extraction against its target.
 
-Docling validates every extracted item against ``ExtractionTarget.output_schema``
+Docling validates every extracted item against ``ExtractionSpec.json_schema``
 with ``jsonschema``'s ``Draft202012Validator`` and reports ``validation_status``
 — ``passed``, ``failed``, ``not_requested``, ``not_run`` — and one error per
 violation, ``Schema validation at <json path>: <jsonschema's message>``. The synthetic extraction has to report the same thing, and the UDF runtime has no

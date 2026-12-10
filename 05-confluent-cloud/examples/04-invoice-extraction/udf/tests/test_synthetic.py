@@ -21,7 +21,8 @@ def by_pages(manifest, n):
 def test_envelope_is_an_extraction_document_result(target, documents, manifest):
     rec = by_pages(manifest, 1)
     out = extract(rec["url"], target, documents)
-    assert set(out) == {"source_index", "source_uri", "filename", "status", "errors", "items"}
+    assert set(out) == {"version", "source_index", "source_uri", "filename", "status", "errors", "items"}
+    assert out["version"] == "1.0.0"
     assert out["status"] == "success" and out["errors"] == []
     assert out["filename"] == f"{rec['doc_id']}.pdf"
     (item,) = out["items"]
@@ -29,6 +30,9 @@ def test_envelope_is_an_extraction_document_result(target, documents, manifest):
     assert item["scope"] == {"kind": "page", "page_no": 1}
     assert item["validation_status"] == "passed"
     assert item["inference_metadata"]["stop_reason"] == "end_of_sequence"
+    assert item["raw_text"] is None  # extraction_raw_text: on_failure, the default
+    usage = item["inference_metadata"]
+    assert usage["input_tokens"] + usage["output_tokens"] == usage["num_tokens"]
 
 
 def test_single_page_answers_match_the_truth(target, documents, manifest):
@@ -81,19 +85,21 @@ def test_a_signed_bucket_url_finds_the_invoice(target, documents, manifest):
     assert out["filename"] == "b57b897f"  # what Docling reports: the path, not the disposition
 
 
-def test_the_target_decides_the_fields(target, documents, manifest):
+def test_the_spec_decides_the_fields(target, documents, manifest):
     rec = by_pages(manifest, 1)
     narrowed = copy.deepcopy(target)
-    del narrowed["output_schema"]["properties"]["line_items"]
-    narrowed["output_schema"]["properties"]["po_number"] = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+    del narrowed["json_schema"]["properties"]["line_items"]
+    narrowed["json_schema"]["properties"]["po_number"] = {"anyOf": [{"type": "string"}, {"type": "null"}]}
     data = extract(rec["url"], narrowed, documents)["items"][0]["extracted_data"]
     assert "line_items" not in data
     assert data["po_number"] is None
 
 
-def test_template_only_target_skips_validation(target, documents, manifest):
+def test_native_template_only_spec_skips_validation(documents, manifest):
     rec = by_pages(manifest, 1)
-    out = extract(rec["url"], {"template": target["template"]}, documents)
+    template = {"vendor_name": "verbatim-string", "total_amount": "number",
+                "line_items": [{"description": "verbatim-string", "amount": "number"}]}
+    out = extract(rec["url"], {"native_template": template}, documents)
     assert out["items"][0]["validation_status"] == "not_requested"
     assert out["items"][0]["extracted_data"]["total_amount"] == rec["truth"]["total_amount"]
 

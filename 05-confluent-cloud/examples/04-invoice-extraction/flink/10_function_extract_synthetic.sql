@@ -1,4 +1,4 @@
--- extract_synthetic(docling_conn, artifact_conn, url, extraction_target)
+-- extract_synthetic(docling_conn, artifact_conn, url, extraction_spec)
 --   -> Docling's ExtractionDocumentResult, as JSON — answered from the ground truth.
 --
 -- `invoice_udf.functions.synthetic_extract` never sees the PDF: it answers

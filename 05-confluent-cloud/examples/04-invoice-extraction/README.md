@@ -193,8 +193,8 @@ apart, so Docling gets a steady trickle.
 
 **What to extract** is a literal in
 [`flink/20_view_submitted.sql`](flink/20_view_submitted.sql): a JSON Schema for
-an `Invoice` with `LineItem`s, an example answer, and one line of
-instructions. Edit it and redeploy. Docling's answers need some help, which
+an `Invoice` with `LineItem`s, and one line of instructions (Docling's
+`ExtractionSpec`: `json_schema` + `instructions`). Edit it and redeploy. Docling's answers need some help, which
 `invoice()` gives:
 
 - one result per page: header fields come from the first page that has them,
@@ -215,21 +215,22 @@ uv run --project ../.. --group extract scripts/extract.py run --sample 10
 uv run --project ../.. --group extract scripts/extract.py score
 ```
 
-All 174 invoices, on 2026-10-05:
+All 174 invoices, on 2026-12-09:
 
-| | n | ok | vendor | number | date | total | lines |
-|---|---|---|---|---|---|---|---|
-| all | 174 | 159 | 85% | 100% | 95% | 100% | 95% |
-| single-page | 166 | 159 | 84% | 100% | 99% | 100% | 100% |
-| multi-page | 8 | 0 | 100% | 100% | 0% | 100% | 0% |
+| | n | ok | vendor | number | date | tax | total | lines |
+|---|---|---|---|---|---|---|---|---|
+| all | 174 | 163 | 81% | 100% | 99% | 93% | 100% | 98% |
+| single-page | 166 | 155 | 84% | 100% | 99% | 93% | 100% | 100% |
+| multi-page | 8 | 8 | 12% | 100% | 100% | 100% | 100% | 50% |
 
 Totals and invoice numbers are always right. Vendor names miss where the model
-"corrects" them (`Volterra` for `Voltara`). Every two-page invoice goes to
-review: its first page has 20+ line items, and the model server gives up on it
-after 20 s.
+"corrects" them (`Volterra` for `Voltara`) or drops a suffix (`, Inc.`). The
+invoices that go to review have a tax amount the model didn't return, so their
+totals don't add up. On some two-page invoices, the second page's subtotal and
+tax rows are counted as line items.
 
 `scripts/dataset.py publish` turns the bucket into an evaluation set: a dataset
-card, the ground truth, the target and each scored run.
+card, the ground truth, the extraction spec and each scored run.
 
 ## The data
 

@@ -9,9 +9,9 @@
     uv run --project ../.. --group extract scripts/extract.py run --mode synthetic --all
     uv run --project ../.. --group extract scripts/extract.py score
 
-The same call the pipeline makes — the target out of
-``flink/31_mt_extractions.sql``, the URL a submission would carry — without
-Kafka or Flink in between, so the extraction can be tried, and its target
+The same call the pipeline makes — the spec out of
+``flink/20_view_submitted.sql``, the URL a submission would carry — without
+Kafka or Flink in between, so the extraction can be tried, and its spec
 tuned, on a handful of invoices before the pipeline pays for all 174.
 
 ``--mode real`` calls Docling's extraction API through the Docling Service
@@ -72,11 +72,11 @@ def manifest() -> list[dict[str, Any]]:
 
 
 def target_from_sql() -> dict[str, Any]:
-    """The ``ExtractionTarget`` literal the pipeline sends — the deployed one."""
+    """The ``ExtractionSpec`` literal the pipeline sends — the deployed one."""
     sql = (EXAMPLE / "flink" / "20_view_submitted.sql").read_text(encoding="utf-8")
-    match = re.search(r"'(\{.*?\})' AS `extraction_target`", sql, re.DOTALL)
+    match = re.search(r"'(\{.*?\})' AS `extraction_spec`", sql, re.DOTALL)
     if not match:
-        raise SystemExit("could not find the extraction target literal in flink/20_view_submitted.sql")
+        raise SystemExit("could not find the extraction spec literal in flink/20_view_submitted.sql")
     return json.loads(match.group(1))
 
 
@@ -162,7 +162,7 @@ def real(records: list[dict], target: dict, sources: Sources, env: dict, preset:
         from docling.service_client import (
             DoclingServiceClient,
             ExtractDocumentsOptions,
-            ExtractionTarget,
+            ExtractionSpec,
             PresignedUrlTarget,
         )
     except ImportError as exc:
@@ -171,7 +171,7 @@ def real(records: list[dict], target: dict, sources: Sources, env: dict, preset:
     url_base, key = env.get("DOCLING_SERVICE_URL"), env.get("DOCLING_API_KEY")
     if not url_base:
         raise SystemExit("DOCLING_SERVICE_URL is not set in .env")
-    extraction_target = ExtractionTarget.model_validate(target)
+    extraction_spec = ExtractionSpec.model_validate(target)
     # An explicit page range, because the client's default is (1, sys.maxsize),
     # and Docling for IBM watsonx fails that task outright ("Internal processing
     # error", retryable) while (1, 100) or no range at all extracts. The
@@ -182,7 +182,7 @@ def real(records: list[dict], target: dict, sources: Sources, env: dict, preset:
     def attempt(url: str) -> tuple[dict[str, Any], float | None]:
         try:
             with DoclingServiceClient(url=url_base, api_key=key or "") as client:
-                job = client.submit_extract(url, extraction_target=extraction_target, options=options,
+                job = client.submit_extract(url, spec=extraction_spec, options=options,
                                             **({"target": out_target} if out_target else {}))
                 result = job.result()
             wire = result.model_dump(mode="json")
@@ -361,7 +361,7 @@ def main() -> None:
     group.add_argument("--docs", help="comma-separated doc ids")
     group.add_argument("--sample", type=int, help="a spread of N invoices over layouts, scans, pages (default 8)")
     group.add_argument("--all", action="store_true", help="all 174")
-    p_run.add_argument("--target", help="a JSON file with an ExtractionTarget to try instead of the SQL's")
+    p_run.add_argument("--target", help="a JSON file with an ExtractionSpec to try instead of the SQL's")
     p_run.add_argument("--preset", help="extraction_preset (default: the service's)")
     p_run.add_argument("--destination", choices=("presigned_url", "inbody"), default="presigned_url",
                        help="where Docling puts the result: Docling for IBM watsonx only does presigned_url")

@@ -35,7 +35,7 @@ control = [
 # (cau/extraction-api-service-models), so a push there cannot break this
 # example. huggingface_hub for the private bucket the PDFs are fetched from.
 extract = [
-    "docling-slim[service-client] @ git+https://github.com/docling-project/docling@5686472c0a1cf959aa07d60a45e1afa9e016e4c7",
+    "docling-slim[service-client] @ git+https://github.com/docling-project/docling@df286d11cf5a2b230db6d98c8de487582a949726",
     "huggingface-hub>=1.0",
 ]
 dev = [

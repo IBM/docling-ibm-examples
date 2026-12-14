@@ -27,12 +27,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * Structured extraction with Docling, from inside a Flink statement.
  *
  * <pre>
- *   dc_extract(docling_connection, artifact_connection, url, extraction_target)
+ *   dc_extract(docling_connection, artifact_connection, url, extraction_spec)
  *       -&gt;  Docling's ExtractionDocumentResult, as a JSON STRING
  * </pre>
  *
  * The extraction API of docling-project/docling#4218: an
- * {@code ExtractionTarget} (a JSON Schema, a tagged template, instructions)
+ * {@code ExtractionSpec} (a JSON Schema, optional instructions)
  * and one {@code http} source in, one {@code ExtractionDocumentResult} out —
  * {@code source_index, source_uri, filename, status, errors[], items[]}, one
  * item per page with {@code extracted_data}, {@code validation_status} and the
@@ -49,7 +49,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * <h2>The calls</h2>
  *
  * <pre>
- *   POST {endpoint}/v1/extract/source/async   {extraction_target, sources, target}
+ *   POST {endpoint}/v1/extract/source/async   {extraction_spec, sources, target}
  *   GET  {endpoint}/v1/status/poll/{task_id}  until success or failure
  *   GET  {endpoint}/v1/result/{task_id}       documents[0]
  *   GET  documents[0].artifacts[0].uri        the result itself, on S3 (presigned)
@@ -60,6 +60,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * artifact store and the fourth call needs the second connection — exactly as
  * for {@link DoclingConvert}. A self-hosted docling-serve answers in the body
  * with {@code resultTarget = "inbody"}; both shapes are handled.
+ *
+ * <p>The request also carries {@code Accept-Docling-Extraction-Version}
+ * ({@link #EXTRACTION_RESULT_VERSION}): the result is versioned, and the
+ * server answers in the version asked for, or with a 422 before it queues.
  *
  * <p>No {@code options} are sent. Every field defaults server-side, and one of
  * the defaults the Python client fills in — {@code page_range: [1, maxint]} —
@@ -123,6 +127,12 @@ public class DoclingExtract extends AsyncScalarFunction {
   static final int MAX_ATTEMPTS = 3;
   static final Duration POLL_INTERVAL = Duration.ofSeconds(2);
   static final Duration HTTP_TIMEOUT = Duration.ofSeconds(60);
+  /**
+   * The ExtractionDocumentResult version this class and everything downstream
+   * of it parse. Sent as {@code Accept-Docling-Extraction-Version}, so a newer
+   * server projects its result back to this shape instead of changing it.
+   */
+  static final String EXTRACTION_RESULT_VERSION = "1.0.0";
 
   private transient ObjectMapper mapper;
   private transient HttpClient http;
@@ -171,22 +181,22 @@ public class DoclingExtract extends AsyncScalarFunction {
    * @param doclingConn   the Flink CONNECTION naming the Docling service
    * @param downloadConn  the CONNECTION naming the artifact host, or NULL
    * @param url           a public http(s) URL of the document
-   * @param targetJson    an ExtractionTarget, as JSON
+   * @param specJson      an ExtractionSpec, as JSON
    */
   public void eval(CompletableFuture<String> result, String doclingConn, String downloadConn, String url,
-      String targetJson) {
-    eval(result, doclingConn, downloadConn, url, targetJson, "presigned_url");
+      String specJson) {
+    eval(result, doclingConn, downloadConn, url, specJson, "presigned_url");
   }
 
   /** As above, with the result target: "presigned_url" (the SaaS) or "inbody". */
   public void eval(CompletableFuture<String> result, String doclingConn, String downloadConn, String url,
-      String targetJson, String resultTarget) {
+      String specJson, String resultTarget) {
     init();
     Instant deadline = Instant.now().plus(DEADLINE);
     try {
       pool.execute(() -> {
         try {
-          result.complete(call(doclingConn, downloadConn, url, targetJson, resultTarget, deadline));
+          result.complete(call(doclingConn, downloadConn, url, specJson, resultTarget, deadline));
         } catch (Throwable throwable) {  // NOPMD — the future must always complete with a value
           result.complete(failure(url, throwable.getClass().getSimpleName() + ": " + throwable.getMessage()));
         }
@@ -197,7 +207,7 @@ public class DoclingExtract extends AsyncScalarFunction {
   }
 
   /** One extraction, on the calling thread. Never throws. */
-  String call(String doclingConn, String downloadConn, String url, String targetJson, String resultTarget,
+  String call(String doclingConn, String downloadConn, String url, String specJson, String resultTarget,
       Instant deadline) {
     try {
       String endpoint = jobParameter(doclingConn, "endpoint");
@@ -207,7 +217,7 @@ public class DoclingExtract extends AsyncScalarFunction {
       }
       String downloadEndpoint = downloadConn == null || downloadConn.isBlank()
           ? null : jobParameter(downloadConn, "endpoint");
-      return extract(endpoint, jobParameter(doclingConn, "token"), downloadEndpoint, url, targetJson,
+      return extract(endpoint, jobParameter(doclingConn, "token"), downloadEndpoint, url, specJson,
           resultTarget, deadline);
     } catch (Exception exception) {  // NOPMD — a bad row must not stop the stream
       return failure(url, exception.getClass().getSimpleName() + ": " + exception.getMessage());
@@ -216,24 +226,24 @@ public class DoclingExtract extends AsyncScalarFunction {
 
   /** The whole call, from resolved endpoints — what the tests drive. Never throws. */
   String extract(String endpoint, String token, String downloadEndpoint, String url,
-      String targetJson, String resultTarget) {
-    return extract(endpoint, token, downloadEndpoint, url, targetJson, resultTarget, Instant.now().plus(DEADLINE));
+      String specJson, String resultTarget) {
+    return extract(endpoint, token, downloadEndpoint, url, specJson, resultTarget, Instant.now().plus(DEADLINE));
   }
 
   String extract(String endpoint, String token, String downloadEndpoint, String url,
-      String targetJson, String resultTarget, Instant deadline) {
+      String specJson, String resultTarget, Instant deadline) {
     init();
     if (url == null || url.isBlank()) {
       return failure(url, "no url");
     }
     JsonNode target;
     try {
-      target = mapper.readTree(targetJson == null ? "" : targetJson);
+      target = mapper.readTree(specJson == null ? "" : specJson);
     } catch (IOException exception) {
-      return failure(url, "extraction_target is not valid JSON: " + exception.getMessage());
+      return failure(url, "extraction_spec is not valid JSON: " + exception.getMessage());
     }
     if (target == null || !target.isObject()) {
-      return failure(url, "extraction_target must be a JSON object");
+      return failure(url, "extraction_spec must be a JSON object");
     }
 
     String last = null;
@@ -263,7 +273,7 @@ public class DoclingExtract extends AsyncScalarFunction {
     String base = endpoint.replaceAll("/+$", "");
 
     ObjectNode body = mapper.createObjectNode();
-    body.set("extraction_target", target);
+    body.set("extraction_spec", target);
     ArrayNode sources = body.putArray("sources");
     sources.addObject().put("kind", "http").put("url", url);
     body.putObject("target").put("kind", resultTarget);
@@ -350,7 +360,8 @@ public class DoclingExtract extends AsyncScalarFunction {
       throw new IOException("out of time before " + URI.create(uri).getPath());
     }
     HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(uri)).timeout(remaining(deadline))
-        .header("Accept", "application/json");
+        .header("Accept", "application/json")
+        .header("Accept-Docling-Extraction-Version", EXTRACTION_RESULT_VERSION);
     if (token != null && !token.isBlank()) {
       // Docling for IBM watsonx reads the key from X-Api-Key, not a bearer token.
       request.header("X-Api-Key", token);

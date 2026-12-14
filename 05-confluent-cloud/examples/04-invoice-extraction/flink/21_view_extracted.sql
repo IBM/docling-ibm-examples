@@ -12,13 +12,13 @@
 -- sub-plan, so each invoice is extracted (and billed) once.
 CREATE VIEW `${VIEW_EXTRACTED}` AS
 SELECT `key`, `doc_id`, `url`, `department`, `category`, `submitted_at`, `mode`,
-       ${FN_EXTRACT_REAL}('${DOCLING_CONNECTION}', '${DOWNLOAD_CONNECTION}', `url`, `extraction_target`) AS `extraction`,
+       ${FN_EXTRACT_REAL}('${DOCLING_CONNECTION}', '${DOWNLOAD_CONNECTION}', `url`, `extraction_spec`) AS `extraction`,
        `event_time`
 FROM `${VIEW_SUBMITTED}`
 WHERE `mode` = 'real'
 UNION ALL
 SELECT `key`, `doc_id`, `url`, `department`, `category`, `submitted_at`, `mode`,
-       ${FN_EXTRACT_SYNTHETIC}('${DOCLING_CONNECTION}', '${DOWNLOAD_CONNECTION}', `url`, `extraction_target`) AS `extraction`,
+       ${FN_EXTRACT_SYNTHETIC}('${DOCLING_CONNECTION}', '${DOWNLOAD_CONNECTION}', `url`, `extraction_spec`) AS `extraction`,
        `event_time`
 FROM `${VIEW_SUBMITTED}`
 WHERE `mode` <> 'real';

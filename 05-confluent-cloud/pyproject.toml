@@ -30,12 +30,10 @@ control = [
     "pypdfium2>=5.13.0",
     "uvicorn>=0.54.0",
 ]
-# The Docling Service Client with the extraction API: docling-project/docling#4218,
-# until it is released. Pinned to a commit of its branch
-# (cau/extraction-api-service-models), so a push there cannot break this
-# example. huggingface_hub for the private bucket the PDFs are fetched from.
+# The Docling Service Client, with the extraction API since docling 2.159.0.
+# huggingface_hub for the private bucket the PDFs are fetched from.
 extract = [
-    "docling-slim[service-client] @ git+https://github.com/docling-project/docling@5686472c0a1cf959aa07d60a45e1afa9e016e4c7",
+    "docling-slim[service-client]>=2.159.0",
     "huggingface-hub>=1.0",
 ]
 dev = [

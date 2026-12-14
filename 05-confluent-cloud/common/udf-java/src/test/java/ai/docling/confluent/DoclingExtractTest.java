@@ -33,12 +33,12 @@ import com.sun.net.httpserver.HttpServer;
  */
 class DoclingExtractTest {
 
-  static final String TARGET = "{\"output_schema\":{\"type\":\"object\",\"properties\":"
+  static final String SPEC = "{\"json_schema\":{\"type\":\"object\",\"properties\":"
       + "{\"total_amount\":{\"type\":\"number\"}}}}";
   static final String URL = "https://cdn.example/xet/abc123?Signature=x";
 
   static final String OK_PAGE = "{\"scope\":{\"kind\":\"page\",\"page_no\":1},"
-      + "\"extracted_data\":{\"total_amount\":545.32},\"raw_text\":\"{}\",\"errors\":[],"
+      + "\"extracted_data\":{\"total_amount\":545.32},\"raw_text\":null,\"errors\":[],"
       + "\"validation_status\":\"passed\",\"inference_metadata\":{\"generation_time\":-1.0}}";
   static final String TIMED_OUT_PAGE = "{\"scope\":{\"kind\":\"page\",\"page_no\":1},"
       + "\"extracted_data\":{},\"raw_text\":null,\"errors\":[{\"component_type\":\"model\","
@@ -58,6 +58,7 @@ class DoclingExtractTest {
   String base;
   final List<String> submitted = new ArrayList<>();
   final List<String> apiKeys = new ArrayList<>();
+  final List<String> acceptedVersions = new ArrayList<>();
   /** What each successive task's artifact says, in order; the last repeats. */
   final List<String> artifacts = new ArrayList<>();
   final AtomicInteger tasks = new AtomicInteger();
@@ -71,6 +72,7 @@ class DoclingExtractTest {
     server.createContext("/v1/extract/source/async", exchange -> {
       submitted.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
       apiKeys.add(exchange.getRequestHeaders().getFirst("X-Api-Key"));
+      acceptedVersions.add(exchange.getRequestHeaders().getFirst("Accept-Docling-Extraction-Version"));
       int n = tasks.incrementAndGet();
       if (submitStatus != 200) {
         send(exchange, submitStatus, "{\"detail\":\"Extraction preset 'x' is not allowed.\"}");
@@ -89,14 +91,14 @@ class DoclingExtractTest {
     server.createContext("/v1/result/", exchange -> {
       String id = exchange.getRequestURI().getPath().replaceAll(".*/", "");
       send(exchange, 200, "{\"processing_time\":5.2,\"documents\":[{\"source_index\":0,\"filename\":\"abc123\","
-          + "\"status\":\"success\",\"artifacts\":[{\"artifact_type\":\"json\",\"uri\":\"" + base
+          + "\"status\":\"success\",\"artifacts\":[{\"artifact_type\":\"extraction\",\"uri\":\"" + base
           + "/artifacts/" + id + ".extraction.json?X-Amz-Signature=s\"}]}]}");
     });
     server.createContext("/artifacts/", exchange -> {
       int n = Integer.parseInt(exchange.getRequestURI().getPath().replaceAll("\\D", ""));
       String page = artifacts.get(Math.min(n, artifacts.size()) - 1);
       boolean failed = page.contains("inference_failure");
-      send(exchange, 200, "{\"source_index\":0,\"source_uri\":\"" + URL + "\",\"filename\":\"abc123\","
+      send(exchange, 200, "{\"version\":\"1.0.0\",\"source_index\":0,\"source_uri\":\"" + URL + "\",\"filename\":\"abc123\","
           + "\"status\":\"" + (failed ? "partial_success" : "success") + "\",\"errors\":[],\"items\":["
           + page + "]}");
     });
@@ -125,7 +127,7 @@ class DoclingExtractTest {
   }
 
   JsonNode run(String downloadEndpoint) throws IOException {
-    return mapper.readTree(udf().extract(base, "key-1", downloadEndpoint, URL, TARGET, "presigned_url"));
+    return mapper.readTree(udf().extract(base, "key-1", downloadEndpoint, URL, SPEC, "presigned_url"));
   }
 
   @Test
@@ -137,12 +139,15 @@ class DoclingExtractTest {
     assertEquals("passed", out.path("items").get(0).path("validation_status").asText());
 
     JsonNode request = mapper.readTree(submitted.get(0));
-    assertEquals(mapper.readTree(TARGET), request.path("extraction_target"), "the target passes through unchanged");
+    assertEquals(mapper.readTree(SPEC), request.path("extraction_spec"), "the spec passes through unchanged");
+    assertFalse(request.has("extraction_target"), "the pre-release field name is gone");
     assertEquals("http", request.path("sources").get(0).path("kind").asText());
     assertEquals(URL, request.path("sources").get(0).path("url").asText());
     assertEquals("presigned_url", request.path("target").path("kind").asText());
     assertFalse(request.has("options"), "no options: the client default page_range fails the SaaS");
     assertEquals("key-1", apiKeys.get(0));
+    assertEquals(DoclingExtract.EXTRACTION_RESULT_VERSION, acceptedVersions.get(0),
+        "the result version downstream parses is pinned");
   }
 
   @Test
@@ -210,7 +215,7 @@ class DoclingExtractTest {
     server.removeContext("/v1/status/poll/");
     server.createContext("/v1/status/poll/", exchange -> send(exchange, 200, "{\"task_status\":\"started\"}"));
     long start = System.nanoTime();
-    String out = udf().extract(base, null, null, URL, TARGET, null, java.time.Instant.now().plusMillis(300));
+    String out = udf().extract(base, null, null, URL, SPEC, null, java.time.Instant.now().plusMillis(300));
     long millis = (System.nanoTime() - start) / 1_000_000;
     assertTrue(millis < 2_000, "answered after " + millis + " ms");
     assertEquals("failure", mapper.readTree(out).path("status").asText());
@@ -221,7 +226,7 @@ class DoclingExtractTest {
   @Test
   void badInputsAreFailureValues() throws IOException {
     DoclingExtract udf = udf();
-    assertEquals("failure", mapper.readTree(udf.extract(base, null, null, "", TARGET, null)).path("status").asText());
+    assertEquals("failure", mapper.readTree(udf.extract(base, null, null, "", SPEC, null)).path("status").asText());
     assertEquals("failure", mapper.readTree(udf.extract(base, null, null, URL, "{nope", null)).path("status").asText());
     assertEquals(0, tasks.get());
   }
@@ -229,7 +234,7 @@ class DoclingExtractTest {
   @Test
   void anUnboundConnectionIsAFailureValue() throws Exception {
     CompletableFuture<String> result = new CompletableFuture<>();
-    udf().eval(result, "missing_conn", null, URL, TARGET);
+    udf().eval(result, "missing_conn", null, URL, SPEC);
     JsonNode out = mapper.readTree(result.get(10, TimeUnit.SECONDS));
     assertEquals("failure", out.path("status").asText());
     assertTrue(out.path("errors").get(0).path("error_message").asText().contains("has no endpoint"));
@@ -240,13 +245,13 @@ class DoclingExtractTest {
     DoclingExtract udf = udf();
     CompletableFuture<String> a = new CompletableFuture<>();
     CompletableFuture<String> b = new CompletableFuture<>();
-    udf.eval(a, null, null, "", TARGET);
+    udf.eval(a, null, null, "", SPEC);
     udf.eval(b, null, null, URL, "{nope");
     assertEquals("failure", mapper.readTree(a.get(10, TimeUnit.SECONDS)).path("status").asText());
     assertEquals("failure", mapper.readTree(b.get(10, TimeUnit.SECONDS)).path("status").asText());
     udf.close();
     CompletableFuture<String> late = new CompletableFuture<>();
-    udf.eval(late, null, null, URL, TARGET);  // after close: a new pool, still an answer
+    udf.eval(late, null, null, URL, SPEC);  // after close: a new pool, still an answer
     assertTrue(late.get(10, TimeUnit.SECONDS).contains("\"status\":\"failure\""));
   }
 }

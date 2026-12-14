@@ -123,7 +123,7 @@ APP_NAME="${NS}-ex04"
 # The views the statement is made of, in order. Named unlike any topic:
 # Confluent treats `.` and `_` alike in names, so `${NS}_ex04_invoices` would be
 # the topic.
-VIEW_SUBMITTED="${NS}_ex04_submitted"          # new submissions + the extraction target
+VIEW_SUBMITTED="${NS}_ex04_submitted"          # new submissions + the extraction spec
 VIEW_EXTRACTED="${NS}_ex04_extracted"          # ...through extract_real() or extract_synthetic()
 VIEW_EXTRACTED_ALL="${NS}_ex04_extracted_all"  # ...plus the extractions of earlier deploys
 VIEW_INVOICED="${NS}_ex04_invoiced"            # ...through invoice(), unpacked

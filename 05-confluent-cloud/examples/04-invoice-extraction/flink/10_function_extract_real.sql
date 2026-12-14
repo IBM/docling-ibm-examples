@@ -1,8 +1,8 @@
--- extract_real(docling_conn, artifact_conn, url, extraction_target)
+-- extract_real(docling_conn, artifact_conn, url, extraction_spec)
 --   -> Docling's ExtractionDocumentResult, as JSON. The Docling call.
 --
 -- `ai.docling.confluent.DoclingExtract`, in the Java artifact: submits the
--- target and the PDF's URL to Docling's extraction API
+-- spec and the PDF's URL to Docling's extraction API
 -- (docling-project/docling#4218), polls the task, fetches the presigned result
 -- and returns it as Docling wrote it. Retries a task the service failed as
 -- retryable, or a page whose model call timed out; any other failure is a

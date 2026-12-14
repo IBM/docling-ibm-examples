@@ -3,18 +3,22 @@
 """A stand-in for Docling's structured extraction, with the real wire contract.
 
 The real thing is `docling-project/docling#4218`: you send an
-``ExtractionTarget`` — a JSON Schema (``output_schema``), a tagged template
-(``nuextract`` or ``example_json``), optional ``instructions`` — and a source;
-you get back an ``ExtractionDocumentResult``:
+``ExtractionSpec`` — a JSON Schema (``json_schema``, the contract), and/or a
+model-native template (``native_template``, NuExtract presets only), optional
+``instructions`` — and a source; you get back an ``ExtractionDocumentResult``:
 
-    {"source_index": 0, "source_uri": "https://…/lumen-inv-0042.pdf",
+    {"version": "1.0.0", "source_index": 0, "source_uri": "https://…/lumen-inv-0042.pdf",
      "filename": "lumen-inv-0042.pdf", "status": "success", "errors": [],
      "items": [{"scope": {"kind": "page", "page_no": 1},
                 "extracted_data": {"vendor_name": "…", "total_amount": 545.32, …},
-                "raw_text": "{…}", "errors": [],
+                "raw_text": null, "errors": [],
                 "validation_status": "passed",
                 "inference_metadata": {"generation_time": -1.0, "num_tokens": 2189,
+                                       "input_tokens": 2071, "output_tokens": 118,
                                        "usage": {…}, "stop_reason": "end_of_sequence"}}]}
+
+``raw_text`` is the model's answer as text, and Docling sends it only for an
+item that failed (``extraction_raw_text: on_failure``, the default).
 
 That is the shape Docling for IBM watsonx answered with on this data set
 (``scripts/extract.py``, 2026-10-05), and this was adjusted to it.
@@ -30,7 +34,7 @@ What it reproduces, because the pipeline has to cope with it either way:
   fields are on page 1, continuation pages repeat only the vendor and the
   invoice number, and the totals are on the last page.
 * **A page that breaks the schema keeps no data.** Docling validates each
-  page's answer against ``output_schema``; one that fails — page 1 has no
+  page's answer against ``json_schema``; one that fails — page 1 has no
   total, page 2 no date, and both are required — comes back with
   ``extracted_data: null``, the answer only in ``raw_text``, and one error per
   violation (``Schema validation at $.total_amount: None is not of type
@@ -41,12 +45,12 @@ What it reproduces, because the pipeline has to cope with it either way:
   say YYYY-MM-DD; the real model writes ``20.02.2026`` or ``30 December 2025``
   regardless, and Docling does not check ``format``, so those pass. This
   writes each layout's date the way the real one did.
-* **The target decides the shape.** Only the properties the schema (or the
-  template) asks for come back; a property this knows nothing about comes
+* **The spec decides the shape.** Only the properties the schema (or the
+  native template) asks for come back; a property this knows nothing about comes
   back ``null``, as a model that finds nothing would answer. Drop
-  ``line_items`` from the target and they are gone from every record
+  ``line_items`` from the spec and they are gone from every record
   downstream.
-* **Failures are values.** An unknown document or a malformed target is a
+* **Failures are values.** An unknown document or a malformed spec is a
   ``"status": "failure"`` envelope with an ``errors`` entry, never an exception.
 * **A few scans lose a field.** The manifest marks them (``fake_extraction``);
   it is how the review topic gets something to show.
@@ -71,6 +75,10 @@ from . import schema as js
 
 #: Fields printed in the invoice header (page 1), and the subset a
 #: continuation page repeats.
+# The ExtractionDocumentResult version this answers in — what DoclingExtract
+# asks the real service for (Accept-Docling-Extraction-Version).
+RESULT_VERSION = "1.0.0"
+
 HEADER = ("vendor_name", "vendor_vat_id", "vendor_address", "customer_name", "invoice_number", "invoice_date",
           "due_date", "currency")
 CONTINUATION = ("vendor_name", "invoice_number", "currency")
@@ -135,19 +143,18 @@ def _documents() -> dict[str, dict[str, Any]]:
     return DOCUMENTS
 
 
-def _guidance(target: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, list[str] | None]]:
+def _guidance(spec: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, list[str] | None]]:
     """The output schema, and ``{field: item-fields-or-None}`` to extract.
 
-    From the schema if there is one, else from the template's keys — a
+    From the schema if there is one, else from the native template's keys — a
     NuExtract template is shape-identical to the output, so its keys are the
     fields and a list-of-object value is a list of records.
     """
-    output_schema = target.get("output_schema")
-    if isinstance(output_schema, dict):
-        props = js.fields(output_schema)
-        return output_schema, {name: js.item_fields(prop, output_schema) for name, prop in props.items()}
-    template = target.get("template")
-    value = template.get("value") if isinstance(template, dict) else None
+    json_schema = spec.get("json_schema")
+    if isinstance(json_schema, dict):
+        props = js.fields(json_schema)
+        return json_schema, {name: js.item_fields(prop, json_schema) for name, prop in props.items()}
+    value = spec.get("native_template")
     if isinstance(value, dict):
         shape: dict[str, list[str] | None] = {}
         for name, sub in value.items():
@@ -175,37 +182,38 @@ def _page_data(doc: dict[str, Any], page: int, shape: dict[str, list[str] | None
     return data
 
 
-def _metadata(doc_id: str, page: int, raw_text: str) -> dict[str, Any]:
+def _metadata(doc_id: str, page: int, answer: str) -> dict[str, Any]:
     """Telemetry as Docling for IBM watsonx reports it: no generation time
     (``-1.0``), token counts, stable per document and page."""
     h = int(hashlib.sha256(f"{doc_id}:{page}".encode()).hexdigest()[:8], 16)
-    completion = max(1, len(raw_text) // 4)
+    completion = max(1, len(answer) // 4)
     prompt = 1650 + h % 900
     return {"generation_time": -1.0, "num_tokens": prompt + completion,
+            "input_tokens": prompt, "output_tokens": completion,
             "usage": {"prompt_tokens": prompt, "total_tokens": prompt + completion,
                       "completion_tokens": completion, "prompt_tokens_details": None},
             "stop_reason": "end_of_sequence"}
 
 
-def extract(url: str, target: Any, documents: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
-    """``url`` + ``ExtractionTarget`` -> ``ExtractionDocumentResult`` (a dict)."""
+def extract(url: str, spec: Any, documents: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """``url`` + ``ExtractionSpec`` -> ``ExtractionDocumentResult`` (a dict)."""
     filename = unquote(urlparse(url or "").path.rsplit("/", 1)[-1]) or (url or "")  # what Docling reports
-    result: dict[str, Any] = {"source_index": 0, "source_uri": url or "", "filename": filename,
+    result: dict[str, Any] = {"version": RESULT_VERSION, "source_index": 0, "source_uri": url or "", "filename": filename,
                               "status": "failure", "errors": [], "items": []}
 
-    if isinstance(target, str):
+    if isinstance(spec, str):
         try:
-            target = json.loads(target)
+            spec = json.loads(spec)
         except ValueError as exc:
-            result["errors"].append(_error(f"extraction_target is not valid JSON: {exc}"))
+            result["errors"].append(_error(f"extraction_spec is not valid JSON: {exc}"))
             return result
-    if not isinstance(target, dict) or (target.get("output_schema") is None and target.get("template") is None):
-        result["errors"].append(_error("An extraction target requires output_schema or template"))
+    if not isinstance(spec, dict) or (spec.get("json_schema") is None and spec.get("native_template") is None):
+        result["errors"].append(_error("An extraction spec requires json_schema or native_template"))
         return result
 
-    output_schema, shape = _guidance(target)
+    output_schema, shape = _guidance(spec)
     if not shape:
-        result["errors"].append(_error("the extraction target names no fields"))
+        result["errors"].append(_error("the extraction spec names no fields"))
         return result
 
     doc_id = source_name(url).rsplit(".", 1)[0]
@@ -216,16 +224,17 @@ def extract(url: str, target: Any, documents: dict[str, dict[str, Any]] | None =
 
     for page in range(1, int(doc.get("pages", 1)) + 1):
         data = _page_data(doc, page, shape)
-        raw_text = json.dumps(data, ensure_ascii=False)
+        answer = json.dumps(data, ensure_ascii=False)
         item: dict[str, Any] = {"scope": {"kind": "page", "page_no": page}, "extracted_data": data,
-                                "raw_text": raw_text, "errors": [], "validation_status": "not_requested",
-                                "inference_metadata": _metadata(doc_id, page, raw_text)}
+                                "raw_text": None, "errors": [], "validation_status": "not_requested",
+                                "inference_metadata": _metadata(doc_id, page, answer)}
         if output_schema is not None:
             problems = js.errors(data, output_schema)
             item["validation_status"] = "failed" if problems else "passed"
             item["errors"] = [_item_error(f"Schema validation at {p}", page) for p in problems]
             if problems:
                 item["extracted_data"] = None  # Docling keeps a failed answer in raw_text only
+                item["raw_text"] = answer
         result["items"].append(item)
 
     # Docling's rule: no page with data is a failure, any error a partial one.

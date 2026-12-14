@@ -153,8 +153,8 @@ def build_run(label: str, name: str, target: dict[str, Any], out: pathlib.Path) 
     run = {"name": name, "mode": sorted(modes), "invoices": len(rows),
            "service": "Docling for IBM watsonx (staging), POST /v1/extract/source/async",
            "extraction_preset": "granite_vision_v4_kserve (the service default, and the only one it allows)",
-           "client": "docling-slim[service-client] from docling-project/docling#4218 "
-                     "(branch cau/extraction-api-service-models), via scripts/extract.py",
+           "client": "docling-slim[service-client], the extraction API of docling-project/docling#4218, "
+                     "via scripts/extract.py",
            "options": {"page_range": [1, extract.MAX_PAGES], "target": "presigned_url"},
            "retries": "up to 2 more attempts when the task failed or a page got no model answer",
            "target_sha256": want,

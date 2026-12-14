@@ -22,13 +22,12 @@ when you release it:
 
 > [!WARNING]
 > **Field extraction is experimental and not yet generally available.** It
-> follows the extraction API of an unmerged Docling pull request,
-> [docling-project/docling#4218](https://github.com/docling-project/docling/pull/4218),
-> and the scripts that run it from your machine (`--group extract`) install the
-> Docling client from that pull request's branch. Until it is merged and
-> released, the API can change and the branch can change or disappear, which
-> would stop `--group extract` from installing. The *synthetic* mode and the
-> rest of the pipeline don't depend on the client.
+> uses the beta extraction API of Docling
+> ([docling-project/docling#4218](https://github.com/docling-project/docling/pull/4218)),
+> which can still change. The scripts that run it from your machine
+> (`--group extract`) install the Docling client from `docling-slim` 2.159.0 or
+> later, the first release with that API. The *synthetic* mode and the rest of
+> the pipeline don't depend on the client.
 
 ## Run it
 

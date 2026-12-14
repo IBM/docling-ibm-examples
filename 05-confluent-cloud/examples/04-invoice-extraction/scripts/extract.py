@@ -15,8 +15,8 @@ Kafka or Flink in between, so the extraction can be tried, and its spec
 tuned, on a handful of invoices before the pipeline pays for all 174.
 
 ``--mode real`` calls Docling's extraction API through the Docling Service
-Client (``docling.service_client``, from docling-project/docling#4218 until it
-is released; the ``extract`` dependency group pins that branch).
+Client (``docling.service_client``, in ``docling-slim[service-client]`` since
+2.159.0; the ``extract`` dependency group installs it).
 ``--mode synthetic`` runs ``invoice_udf.synthetic`` — what the pipeline runs
 for invoices released in synthetic mode — on the same documents, so the two
 can be compared side by side.
